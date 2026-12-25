@@ -1,6 +1,6 @@
 // Runs one skill in one Copilot session. Every skill gets the same guardrails:
-// read-only file access to named directories, an allowlisted browser, limits on what it may send, and a budget.
-import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+// read-only file access to named directories, an allowlisted browser, and a budget.
+import { mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -8,12 +8,10 @@ import type {
   CopilotClient,
   PermissionRequest,
   PermissionRequestResult,
-  Tool,
 } from "@microsoft/copilot-sdk";
+import { BROWSER, browserArgs } from "./browser.ts";
 
-export const SKILLS_DIR = fileURLToPath(new URL("../skills", import.meta.url));
-const BROWSER_CLI = fileURLToPath(new URL("../node_modules/@playwright/mcp/cli.js", import.meta.url));
-const BROWSER = "browser";
+const SKILLS_DIR = fileURLToPath(new URL("../skills", import.meta.url));
 const GRACE_MINUTES = 3; // time left for the final write-up after the budget is spent
 const MAX_WAIT_MS = 60_000; // how long a browser call waits for the one before it
 
@@ -54,7 +52,7 @@ function real(target: string): string {
 }
 
 /** True when target is one of the roots or lies under one, after symlinks are resolved. */
-export function isInside(roots: string[], target: string): boolean {
+function isInside(roots: string[], target: string): boolean {
   const resolved = real(target);
   return roots.some((root) => {
     const relative = path.relative(real(root), resolved);
@@ -81,41 +79,24 @@ export function decide(request: PermissionRequest, readRoots: string[], cwd: str
   }
 }
 
-/** What the browser may send: see limits.js. */
-export type Limits = { block: string[]; allowChanges: boolean };
-
-/** Writes the setup file the browser server runs in every tab. A file, because the server passes it nothing but the page. */
-function limitsFile(outDir: string, limits: Limits): string {
-  const file = path.join(outDir, "browser-limits.mjs");
-  const [module, rules, log] = [new URL("./limits.js", import.meta.url).href, limits, path.join(outDir, "blocked.log")].map((v) => JSON.stringify(v));
-  writeFileSync(file, `import { applyLimits } from ${module};\nexport default ({ page }) => applyLimits(page, ${rules}, ${log});\n`);
-  return file;
-}
-
-export function browserServer(url: string, outDir: string, limits: Limits, headed = false) {
+/** Makes the calls of one turn wait for each other. The SDK runs them at the same time, and then the log is read before the click it should tell about has finished. */
+export function takeTurns() {
+  const finish = new Map<string, () => void>();
+  let previous: Promise<unknown> = Promise.resolve();
   return {
-    type: "local" as const,
-    command: process.execPath,
-    args: [
-      BROWSER_CLI,
-      "--isolated",
-      ...(headed ? [] : ["--headless"]),
-      "--viewport-size", "1280x800",
-      "--allowed-origins", new URL(url).origin,
-      "--init-page", limitsFile(outDir, limits),
-      // A service worker could send requests that the limits never see.
-      "--block-service-workers",
-      // With --ignore-roots, named screenshots resolve against the server's working directory (the session's folder).
-      "--ignore-roots",
-      // The browser's own page snapshots and console logs go to a subfolder, out of the way of the report.
-      "--output-dir", path.join(outDir, "browser"),
-    ],
-    workingDirectory: outDir,
-    tools: BROWSER_TOOLS,
+    async begin(id: string) {
+      const before = previous;
+      previous = new Promise<void>((resolve) => finish.set(id, resolve));
+      await Promise.race([before, sleep(MAX_WAIT_MS, undefined, { ref: false })]);
+    },
+    end(id = "") {
+      finish.get(id)?.();
+      finish.delete(id);
+    },
   };
 }
 
-export type RunOptions = {
+type RunOptions = {
   skill: string;
   prompt: string;
   /** This session's own folder. Screenshots and browser logs land here; the agent may read it. */
@@ -124,17 +105,14 @@ export type RunOptions = {
   contextDirs: string[];
   /** App under test. Without it the session gets no browser. */
   url?: string;
-  tools?: Tool<any>[];
   model: string;
   maxActions: number;
   minutes: number;
   headed?: boolean;
-  limits: Limits;
 };
 
-export type RunResult = { text: string; actions: number; model: string; inputTokens: number; outputTokens: number };
-
-export async function runSkill(client: CopilotClient, options: RunOptions): Promise<RunResult> {
+/** Returns the agent's final message. */
+export async function runSkill(client: CopilotClient, options: RunOptions): Promise<string> {
   const cwd = options.contextDirs[0] ?? options.outDir;
   const readRoots = [...options.contextDirs, options.outDir, SKILLS_DIR];
   const deadline = Date.now() + options.minutes * 60_000;
@@ -142,16 +120,14 @@ export async function runSkill(client: CopilotClient, options: RunOptions): Prom
   let warned = false;
 
   mkdirSync(options.outDir, { recursive: true });
-  const browser = options.url && browserServer(options.url, options.outDir, options.limits, options.headed);
-
-  // The SDK runs the tool calls of one turn at the same time. Browser calls must take turns,
-  // or the log is read before the click it should tell about has finished.
-  const finish = new Map<string, () => void>();
-  let previous: Promise<unknown> = Promise.resolve();
-  const done = ({ toolCallId }: { toolCallId?: string }) => {
-    finish.get(toolCallId ?? "")?.();
-    finish.delete(toolCallId ?? "");
+  const browser = options.url && {
+    type: "local" as const,
+    command: process.execPath,
+    args: [...browserArgs(options.url, options.outDir, options.headed), "--isolated"],
+    workingDirectory: options.outDir,
+    tools: BROWSER_TOOLS,
   };
+  const turns = takeTurns();
 
   const session = await client.createSession({
     model: options.model,
@@ -160,7 +136,6 @@ export async function runSkill(client: CopilotClient, options: RunOptions): Prom
     systemMessage: { content: loadSkill(options.skill) },
     // The other skills stay in the native catalog, where the agent can load one on demand.
     skills: { directories: [SKILLS_DIR], disabledSkills: [options.skill] },
-    tools: { definitions: options.tools ?? [] },
     mcp: { servers: browser ? { [BROWSER]: browser } : {} },
     permissions: {
       onRequest: (request) => {
@@ -173,13 +148,10 @@ export async function runSkill(client: CopilotClient, options: RunOptions): Prom
       handlers: {
         onPreMcpToolCall: async ({ toolCallId, serverName }) => {
           // Calls to other servers are refused after this hook, and a refused call never reports that it is done.
-          if (!toolCallId || serverName !== BROWSER) return;
-          const before = previous;
-          previous = new Promise<void>((resolve) => finish.set(toolCallId, resolve));
-          await Promise.race([before, sleep(MAX_WAIT_MS, undefined, { ref: false })]);
+          if (toolCallId && serverName === BROWSER) await turns.begin(toolCallId);
         },
-        onPostToolUse: done,
-        onPostToolUseFailure: done,
+        onPostToolUse: ({ toolCallId }) => turns.end(toolCallId),
+        onPostToolUseFailure: ({ toolCallId }) => turns.end(toolCallId),
         onPreToolUse: ({ toolName, toolArgs }) => {
           console.log(`  · ${toolName} ${JSON.stringify(toolArgs ?? {}).slice(0, 100)}`);
           if (!toolName.includes("browser_")) return;
@@ -200,21 +172,14 @@ export async function runSkill(client: CopilotClient, options: RunOptions): Prom
     },
   });
 
-  const usage = { model: options.model, inputTokens: 0, outputTokens: 0 };
-  session.on("assistant.usage", ({ data }) => {
-    usage.model = data.model;
-    usage.inputTokens += data.inputTokens ?? 0;
-    usage.outputTokens += data.outputTokens ?? 0;
-  });
-
   try {
     const reply = await session.sendAndWait({ prompt: options.prompt }, (options.minutes + GRACE_MINUTES) * 60_000);
-    return { text: reply?.data.content ?? "", actions, ...usage };
+    return reply?.data.content ?? "";
   } catch (error) {
     // sendAndWait's timeout only stops waiting, so the turn has to be aborted by hand.
     if (!(error instanceof Error) || !error.message.startsWith("Timeout after")) throw error;
     await session.abort().catch(() => {});
-    return { text: "_The session hit its hard time limit before it wrote a final message._", actions, ...usage };
+    return "_The session hit its hard time limit before it wrote a final message._";
   } finally {
     await session.disconnect().catch(() => {});
   }

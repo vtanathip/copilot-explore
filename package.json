@@ -3,17 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Exploratory testing agent on the Copilot SDK: charters in, findings out, no predefined expected results.",
+  "description": "Exploratory testing agent on the Copilot SDK, built like e2e explore: a goal in, findings out, no predefined expected results.",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "shop": "node demo-shop/src/server.js",
     "explore": "node src/cli.ts explore",
-    "recheck": "node src/cli.ts recheck",
     "skill": "node src/cli.ts skill",
-    "example:checkout": "node src/cli.ts explore charters/checkout-money.md --url http://localhost:4173 --context demo-shop",
-    "example:change": "node src/cli.ts explore charters/shop-142-order-notes.md --url http://localhost:4173 --context demo-shop",
+    "example:checkout": "node src/cli.ts explore goals/checkout-money.txt --url http://localhost:4173 --context demo-shop/docs --context demo-shop/jira",
+    "example:change": "node src/cli.ts explore goals/shop-142-order-notes.txt --url http://localhost:4173 --context demo-shop/docs --context demo-shop/jira",
     "example:analyze": "node src/cli.ts skill analyze-results --context runs --context demo-shop",
     "test": "node --test \"src/*.test.ts\""
   },

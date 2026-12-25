@@ -1,0 +1,1 @@
+Explore the order notes that SHOP-142 added to checkout, like a buyer who types unusual things and reloads at bad moments, and find out what the change broke. Stay in checkout and the order confirmation, and use the cart only to get something to check out. Leave prices and coupons alone.
