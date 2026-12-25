@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiny Shop</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 0 16px 48px; }
+  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ccc; padding: 12px 0; }
+  nav a { margin-left: 16px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+  td.money, th.money { text-align: right; }
+  input[type=number] { width: 64px; }
+  label { display: block; margin-top: 12px; }
+  input[type=text], textarea { width: 100%; box-sizing: border-box; padding: 6px; font: inherit; }
+  button { font: inherit; padding: 6px 12px; margin-top: 8px; }
+  .error { color: #b00020; }
+  .hint { color: #555; font-size: 14px; }
+  #toast { position: fixed; bottom: 16px; right: 16px; background: #222; color: #fff; padding: 8px 14px; border-radius: 4px; }
+  #toast:empty { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Tiny Shop</strong>
+  <nav aria-label="Main">
+    <a href="#/">Products</a>
+    <a href="#/cart">Cart (<span id="badge">0</span>)</a>
+  </nav>
+</header>
+<main id="view"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const view = document.getElementById("view");
+const money = (cents) => "$" + (cents / 100).toFixed(2);
+const esc = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return res.json();
+}
+
+function toast(message) {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (el.textContent = ""), 3000);
+}
+
+function setBadge(cart) {
+  document.getElementById("badge").textContent = cart.items.length;
+}
+
+async function showProducts() {
+  const products = await api("GET", "/api/products");
+  view.innerHTML = `<h1>Products</h1>
+    <table><thead><tr><th>Product</th><th class="money">Price</th><th></th></tr></thead><tbody>
+    ${products.map((p) => `<tr><td>${esc(p.name)}</td><td class="money">${money(p.priceCents)}</td>
+      <td><button data-add="${p.id}" aria-label="Add ${esc(p.name)} to cart">Add to cart</button></td></tr>`).join("")}
+    </tbody></table>
+    <p class="hint">Free shipping on orders of $50.00 or more.</p>`;
+  view.querySelectorAll("[data-add]").forEach((button) => {
+    button.onclick = async () => {
+      setBadge(await api("POST", "/api/cart/add", { id: button.dataset.add }));
+      toast("Added to cart");
+    };
+  });
+}
+
+function summary(cart) {
+  return `<table aria-label="Order summary"><tbody>
+    <tr><td>Items</td><td class="money">${cart.units}</td></tr>
+    <tr><td>Subtotal</td><td class="money">${money(cart.subtotalCents)}</td></tr>
+    <tr><td>Discount${cart.coupons.length ? ` (${esc(cart.coupons.join(", "))})` : ""}</td><td class="money">-${money(cart.discountCents)}</td></tr>
+    <tr><td>Shipping</td><td class="money">${cart.shippingCents ? money(cart.shippingCents) : "Free"}</td></tr>
+    <tr><th>Total</th><th class="money">${money(cart.totalCents)}</th></tr>
+  </tbody></table>`;
+}
+
+async function showCart(cart, error = "") {
+  cart ??= await api("GET", "/api/cart");
+  setBadge(cart);
+  if (cart.items.length === 0) {
+    view.innerHTML = `<h1>Cart</h1><p>Your cart is empty.</p><p><a href="#/">Browse products</a></p>`;
+    return;
+  }
+  view.innerHTML = `<h1>Cart</h1>
+    <table><thead><tr><th>Product</th><th class="money">Price</th><th>Quantity</th><th class="money">Line total</th><th></th></tr></thead><tbody>
+    ${cart.items.map((item) => `<tr><td>${esc(item.name)}</td><td class="money">${money(item.priceCents)}</td>
+      <td><input type="number" min="1" max="10" value="${item.qty}" data-qty="${item.id}" aria-label="Quantity of ${esc(item.name)}"></td>
+      <td class="money">${money(item.lineCents)}</td>
+      <td><button data-remove="${item.id}" aria-label="Remove ${esc(item.name)}">Remove</button></td></tr>`).join("")}
+    </tbody></table>
+    <label for="coupon">Coupon code</label>
+    <input type="text" id="coupon" autocomplete="off">
+    <button id="apply">Apply coupon</button>
+    ${cart.coupons.length ? `<button id="clear">Remove coupon</button>` : ""}
+    <p class="error" role="alert">${esc(error)}</p>
+    <h2>Summary</h2>${summary(cart)}
+    <p><a href="#/checkout">Go to checkout</a></p>`;
+
+  const update = async (path, body) => {
+    const result = await api("POST", path, body);
+    if (result.error) return showCart(undefined, result.error);
+    await showCart(result);
+  };
+  view.querySelectorAll("[data-qty]").forEach((input) => {
+    input.onchange = () => update("/api/cart/qty", { id: input.dataset.qty, qty: Number(input.value) });
+  });
+  view.querySelectorAll("[data-remove]").forEach((button) => {
+    button.onclick = async () => {
+      await update("/api/cart/remove", { id: button.dataset.remove });
+      view.querySelector("[data-remove]").focus(); // keep keyboard users in the table
+    };
+  });
+  document.getElementById("apply").onclick = () =>
+    update("/api/cart/coupon", { code: document.getElementById("coupon").value });
+  const clear = document.getElementById("clear");
+  if (clear) clear.onclick = () => update("/api/cart/coupon/clear", {});
+}
+
+async function showCheckout() {
+  const cart = await api("GET", "/api/cart");
+  setBadge(cart);
+  if (cart.items.length === 0) {
+    view.innerHTML = `<h1>Checkout</h1><p>Your cart is empty.</p><p><a href="#/">Browse products</a></p>`;
+    return;
+  }
+  view.innerHTML = `<h1>Checkout</h1>
+    ${summary(cart)}
+    <label for="name">Full name</label><input type="text" id="name" autocomplete="name">
+    <label for="address">Shipping address</label><input type="text" id="address" autocomplete="street-address">
+    <label for="note">Order note (optional)</label>
+    <textarea id="note" rows="3" aria-describedby="note-hint"></textarea>
+    <p class="hint" id="note-hint">Up to 200 characters, for example delivery instructions.</p>
+    <button id="save-note">Save note</button>
+    <p class="error" role="alert" id="checkout-error"></p>
+    <button id="place">Place order</button>`;
+
+  const note = document.getElementById("note");
+  document.getElementById("save-note").onclick = async () => {
+    await api("POST", "/api/cart/note", { note: note.value });
+    toast("Note saved");
+  };
+  document.getElementById("place").onclick = async () => {
+    const order = await api("POST", "/api/orders", {
+      name: document.getElementById("name").value,
+      address: document.getElementById("address").value,
+      note: note.value,
+    });
+    if (order.error) return (document.getElementById("checkout-error").textContent = order.error);
+    location.hash = `#/order/${order.id}`;
+  };
+}
+
+async function showOrder(id) {
+  const order = await api("GET", `/api/orders/${id}`);
+  setBadge(await api("GET", "/api/cart"));
+  if (order.error) {
+    view.innerHTML = `<h1>Order</h1><p class="error">${esc(order.error)}</p>`;
+    return;
+  }
+  view.innerHTML = `<h1>Order #${esc(order.id)} confirmed</h1>
+    <p>Thank you, ${esc(order.name)}. We will ship to: ${esc(order.address)}</p>
+    <ul>${order.items.map((item) => `<li>${item.qty} × ${esc(item.name)}: ${money(item.lineCents)}</li>`).join("")}</ul>
+    ${summary(order)}
+    ${order.coupons.length ? `<p>You saved ${money(Math.round(order.totalCents / 10))} with your coupon.</p>` : ""}
+    ${order.note ? `<h2>Your note</h2><p id="order-note">${order.note}</p>` : ""}
+    <p><a href="#/">Continue shopping</a></p>`;
+}
+
+function route() {
+  const hash = location.hash || "#/";
+  const order = /^#\/order\/(\d+)$/.exec(hash);
+  if (order) return showOrder(order[1]);
+  if (hash === "#/cart") return showCart();
+  if (hash === "#/checkout") return showCheckout();
+  showProducts();
+  api("GET", "/api/cart").then(setBadge);
+}
+
+window.addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>

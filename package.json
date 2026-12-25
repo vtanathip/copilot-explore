@@ -1,0 +1,24 @@
+{
+  "name": "copilot-explore",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Exploratory testing agent on the Copilot SDK: charters in, findings out, no predefined expected results.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "shop": "node demo-shop/src/server.js",
+    "explore": "node src/cli.ts explore",
+    "recheck": "node src/cli.ts recheck",
+    "skill": "node src/cli.ts skill",
+    "example:checkout": "node src/cli.ts explore charters/checkout-money.md --url http://localhost:4173 --context demo-shop",
+    "example:change": "node src/cli.ts explore charters/shop-142-order-notes.md --url http://localhost:4173 --context demo-shop",
+    "example:analyze": "node src/cli.ts skill analyze-results --context runs --context demo-shop",
+    "test": "node --test \"src/*.test.ts\""
+  },
+  "dependencies": {
+    "@microsoft/copilot-sdk": "2.0.16",
+    "@playwright/mcp": "0.0.88"
+  }
+}
