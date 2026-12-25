@@ -1,5 +1,5 @@
 // The planner: before every step it picks the next flow to explore, or ends the run with an assessment.
-// The rules are adapted from e2e's explore planner (Apache License 2.0, see NOTICE).
+// The rules are adapted from e2e's explore planner (Apache License 2.0, see NOTICE). "More lenses" and the three rules after it are our own.
 import { defineTool } from "@microsoft/copilot-sdk";
 import type { Tool } from "@microsoft/copilot-sdk";
 import type { Run } from "./explore.ts";
@@ -71,7 +71,15 @@ const ASSESSMENT = `The assessment is two to four plain sentences for a reader w
 
 const STEP_RULES = `Decide from the goal, the steps so far, and the current screen:
 
-- "step": the next exploration charter. "title" names the area or flow, and the lens once one applies, in a few words. "instruction" is a concrete, self-contained charter for an agent that sees only the screen and that text: which flow to exercise, what inputs to try, what to check. One flow or screen per step, sized for five to fifteen actions; split anything bigger. Ask the agent to interact, not only to look: submit forms with made-up test data, save and revisit, sign in with made-up credentials, act on a non-first item of a list. Prefer breadth: touch the main flows the goal names before drilling deeper into one. Once each flow has a step, return to them with a new lens per step: edge-case inputs; filters, sorting, and search combined; state after reload or across screens that show the same data. Do not repeat a lens a passed step already used on that flow, and never plan a step to re-confirm a finding already recorded above. When a step ended at its limit, continue where it stopped or move on. When a step summary mentions something odd that is not among the findings, spend the next step confirming it. When a finding names a control or behavior that other screens offer too (the same sort, filter, form, or count elsewhere), plan a step that checks those screens for it.
+- "step": the next exploration charter. "title" names the area or flow, and the lens once one applies, in a few words. "instruction" is a concrete, self-contained charter for an agent that sees only the screen and that text: which flow to exercise, what inputs to try, what to check. One flow or screen per step, sized for five to fifteen actions; split anything bigger. Ask the agent to interact, not only to look: submit forms with made-up test data, save and revisit, sign in with made-up credentials, act on a non-first item of a list. Prefer breadth: touch the main flows the goal names before drilling deeper into one. Once each flow has a step, return to them with a new lens per step: edge-case inputs; filters, sorting, and search combined; state after reload or across screens that show the same data. More lenses:
+  - values exactly at, just under and just over every stated limit, including a total that lands exactly on a threshold
+  - the wrong kind of input in each field (negative, decimal, text for a number, blank, spaces only, very long, special characters, an unknown code)
+  - the same action twice, and done then undone
+  - the usual actions in another order
+  - a state the app accepted but should have refused, carried to the end of the flow, not cleaned up
+  - routes the screens do not offer (back after a commit, reload mid-form, a later screen address opened early, a second tab that changes the data)
+
+  A check on rejected input or an empty state leaves its lens open. Name kinds of input, not exact values and totals. Spend what the goal rations last, on the riskiest state. Do not repeat a lens a passed step already used on that flow, and never plan a step to re-confirm a finding already recorded above. When a step ended at its limit, continue where it stopped or move on. When a step summary mentions something odd that is not among the findings, spend the next step confirming it. When a finding names a control or behavior that other screens offer too (the same sort, filter, form, or count elsewhere), plan a step that checks those screens for it.
 - "finish": nothing new is reachable, or every flow the goal names has been through every lens above that applies to it. While time is left, a flow that passed without findings is worth another lens, not a finish. "summary" is the closing assessment.
 
 ${ASSESSMENT}`;

@@ -94,20 +94,23 @@ Scored by hand against [demo-shop-answer-key.md](demo-shop-answer-key.md), which
 
 | Goal | Rules | Known bugs found | Findings | Copilot credits | Time |
 | --- | --- | --- | --- | --- | --- |
-| checkout-money | **e2e's, as they are now** | 5 of 10 (3, 4, 5, 6, 12) | 6 | 2.43 | 8.8 min |
+| checkout-money | **more planner lenses, as they are now** | 8 of 10 (1, 2, 3, 4, 5, 6, 11, 12) | 14 | 3.24 | 9.1 min |
+| checkout-money | **more planner lenses, as they are now** | 7 of 10 (1, 2, 3, 4, 5, 6, 12) | 8 | 3.51 | 9.7 min |
+| checkout-money | e2e's only | 5 of 10 (3, 4, 5, 6, 12) | 6 | 2.43 | 8.8 min |
 | checkout-money | with four extra rules | 6 of 10 (2, 3, 4, 5, 6, 12) | 7 | 1.98 | 6.5 min |
 | checkout-money | with four extra rules | 7 of 10 (1, 2, 3, 4, 5, 6, 12) | 8 | 2.17 | 7.4 min |
 | shop-142-order-notes | with four extra rules | 3 of 5 (7, 8, 9) | 4 | 2.32 | 7.8 min |
 
-The extra rules are gone, because e2e does not have them and some of them pointed at bugs planted in this shop. They were: test every limit the documents name, on it and one step past it; count breaking a rule in the documents as a defect; do the same thing again and remove the last item; and check that a value reads the same on every screen.
+The aim set before the two runs with more lenses was that both find a bug no earlier e2e-style run had found. Only the first did (11), so that aim was missed. The lenses were written by a model that had not seen the answer key, but it had read logs of earlier runs in which bugs 1 and 2 were found.
 
-No run found these three:
+The four extra rules are gone, because e2e does not have them and some of them pointed at bugs planted in this shop. They were: test every limit the documents name, on it and one step past it; count breaking a rule in the documents as a defect; do the same thing again and remove the last item; and check that a value reads the same on every screen.
+
+No run found these two:
 
 - **10:** a double click on "Place order" places two orders.
-- **11:** removing the last product throws an error in the console, while the page looks fine.
 - **13:** the cart changes in another tab, and checkout charges a different total from the one on screen.
 
-One run with the current rules is a sign, not proof. Runs of the same goal differ, so run an important goal more than once. The real e2e has not been run on this shop, so there is no direct comparison.
+A few runs on one small shop are a sign, not proof. Runs of the same goal differ, so run an important goal more than once. The real e2e has not been run on this shop, so there is no direct comparison.
 
 ## Where things are
 
@@ -137,11 +140,12 @@ To add one, create the folder with a `SKILL.md` (front matter with `name` and `d
 
 ## What differs from e2e
 
-The loop, the limits and the rules for the planner and the explorer are e2e's. Only the wording about browser tools is changed. These parts differ:
+The loop, the limits and the explorer's rules are e2e's. Only the wording about browser tools is changed. These parts differ:
 
 | e2e | Here |
 | --- | --- |
 | Its own browser engine | Playwright MCP |
+| The planner has three ways to test a flow again: edge-case input, combined filters, and reload | Six more, such as values exactly on a limit, the same action twice, and carrying a wrong state to the end. They are under "More lenses" in [src/plan.ts](src/plan.ts). |
 | Works with many model providers | Copilot only. With `auto`, the model can change from step to step. |
 | Signs in with accounts from its config, without showing the password to the model | Only made-up accounts, or one you write into the goal, which the model then sees |
 | `--changed-since`, bug bash, saved logins, video, mobile and desktop apps | Not built |
